@@ -36,6 +36,8 @@ function pickLoRA(node, source, commit) {
   const dialog = document.createElement("dialog");
   dialog.setAttribute("aria-label", "Choose LoRA by folder");
   dialog.style.cssText = "width:min(640px,85vw);max-height:80vh;padding:16px;background:var(--comfy-menu-bg,#222);color:var(--input-text,#eee);border:1px solid #666;border-radius:8px;";
+  // ComfyUI's global margin reset overrides the browser's default modal centering.
+  dialog.style.margin = "auto";
   const heading = document.createElement("h3");
   heading.textContent = "LoRA — folders";
   const search = document.createElement("input");
