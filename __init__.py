@@ -10,8 +10,9 @@ WEB_DIRECTORY = "./web"
 from .nodes.hybs_resolution_selector import HYBS_ResolutionSelector
 from .nodes.hybs_random_resolution_selector import HYBS_RandomResolutionSelector
 from .nodes.hybs_seed_list_generator import HYBS_SeedListGenerator
+from .nodes.hybs_seed import HYBS_Seed, store_seed
 from .nodes.hybs_conditional_lora_loader import HYBS_ConditionalLoRALoader
-from .nodes.hybs_load_lora import HYBS_LoadLoRA, HYBS_LoadLoRAStack
+from .nodes.hybs_load_lora import HYBS_LoadLoRA, HYBS_LoadLoRAStack, HYBS_LoadLoRASVDMerge
 from .nodes.hybs_diffusion_model_list import HYBS_DiffusionModelList
 from .nodes.hybs_lora_list import HYBS_LoRAList
 from .nodes.hybs_double_list import HYBS_DoubleList
@@ -34,9 +35,11 @@ class HybsNodesExtension(ComfyExtension):
             HYBS_ResolutionSelector,
             HYBS_RandomResolutionSelector,
             HYBS_SeedListGenerator,
+            HYBS_Seed,
             HYBS_ConditionalLoRALoader,
             HYBS_LoadLoRA,
             HYBS_LoadLoRAStack,
+            HYBS_LoadLoRASVDMerge,
             HYBS_DiffusionModelList,
             HYBS_LoRAList,
             HYBS_DoubleList,
@@ -50,4 +53,7 @@ class HybsNodesExtension(ComfyExtension):
 
 
 async def comfy_entrypoint() -> ComfyExtension:
+    from server import PromptServer
+
+    PromptServer.instance.add_on_prompt_handler(store_seed)
     return HybsNodesExtension()

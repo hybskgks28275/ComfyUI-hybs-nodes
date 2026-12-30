@@ -157,6 +157,25 @@ class NodeSelectionTests(unittest.TestCase):
         loaded = load_source('hybs_test_package.nodes.' + module, 'nodes/' + module + '.py')
         return getattr(loaded, name)
 
+    def test_seed_workflow_uses_queued_value(self):
+        store = self.node('hybs_seed', 'store_seed')
+        nodes = [
+            dict(type='HYBS_Seed', id=1, widgets_values=[5, 'randomize'], widgets_values_named={}),
+            dict(type='HYBS_Seed', id=2, widgets_values={'seed': 7}),
+            dict(type='HYBS_Seed', id=3, widgets_values=[8, 'increment']),
+            dict(type='KSampler', id=4, widgets_values=[10, 'randomize']),
+        ]
+        prompt = {str(i): dict(class_type='HYBS_Seed', inputs={'seed': seed})
+                  for i, seed in [(1, 0), (2, 2**53 - 1), (4, 42)]}
+        data = dict(prompt=prompt, extra_data={'extra_pnginfo': {'workflow': {'nodes': nodes}}})
+        self.assertIs(store(data), data)
+        self.assertEqual(nodes[0]['widgets_values'], [0, 'fixed'])
+        self.assertEqual(nodes[0]['widgets_values_named'], dict(seed=0, control_after_generate='fixed'))
+        self.assertEqual(nodes[1]['widgets_values'], dict(seed=2**53 - 1, control_after_generate='fixed'))
+        self.assertEqual(nodes[2]['widgets_values'], [8, 'increment'])
+        self.assertEqual(nodes[3]['widgets_values'], [10, 'randomize'])
+        self.assertEqual(store({'prompt': prompt}), {'prompt': prompt})
+
     def test_integer_nonfinite_values_are_ignored(self):
         node = self.node('hybs_int_list', 'HYBS_IntList')
         self.assertEqual(node._parse_selection('[1, 2.9, "3", Infinity, -Infinity, NaN, "bad"]'), [1, 2, 3])

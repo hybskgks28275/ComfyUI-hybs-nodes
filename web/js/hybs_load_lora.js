@@ -1,6 +1,7 @@
 import { app, findWidget, hideWidget } from "./common/widgets.js";
 
 const NODE_ID = "HYBS_LoadLoRAStack";
+const MERGE_ID = "HYBS_LoadLoRASVDMerge";
 const NONE = "NONE";
 
 export function loraTree(names) {
@@ -148,18 +149,22 @@ export function bindHold(element, change, begin, end) {
   };
 }
 
-function installUI(node) {
+function installUI(node, merge) {
   if (node._hybsLoRAUI) return;
   const lora = findWidget(node, "lora_name");
-  const strengths = [findWidget(node, "strength_model"), findWidget(node, "strength_clip")];
+  const strengths = merge ? [] : [findWidget(node, "strength_model"), findWidget(node, "strength_clip")];
   const selection = findWidget(node, "selection");
   if (!lora || !selection || strengths.some((widget) => !widget)) return;
   const state = node._hybsLoRAUI = { cleanups: [], sync: [], entries: [], snapshot: null };
   const readEntries = () => {
+    if (merge && !selection.value) return [];
     if (!selection.value) return [{ lora_name: lora.value || NONE, strength_model: strengths[0].value, strength_clip: strengths[1].value, enabled: true }];
     try {
       const entries = JSON.parse(selection.value);
       if (!Array.isArray(entries)) throw new Error("Expected an array");
+      if (merge) return entries.map(entry => ({
+        lora_name: entry.lora_name || NONE, ratio: Number(entry.ratio ?? 0), enabled: entry.enabled !== false,
+      }));
       return entries.map((entry) => ({ lora_name: entry.lora_name || NONE, strength_model: Number(entry.strength_model ?? 1), strength_clip: Number(entry.strength_clip ?? 1), enabled: entry.enabled !== false }));
     } catch (error) {
       console.error("[HYBS] Invalid LoRA stack:", error);
@@ -170,6 +175,7 @@ function installUI(node) {
     selection.value = JSON.stringify(state.entries);
     state.snapshot = selection.value;
     selection.callback?.(selection.value);
+    if (merge) return;
     const first = state.entries[0];
     lora.value = first?.enabled === false ? NONE : first?.lora_name || NONE;
     strengths[0].value = first?.strength_model ?? 1;
@@ -212,7 +218,21 @@ function installUI(node) {
     toolbar.style.cssText = "display:flex;align-items:center;gap:8px;";
     const count = document.createElement("span");
     count.textContent = `LoRAs: ${state.entries.length}`;
-    toolbar.append(count, button("Add LoRA", () => editRows(() => state.entries.push({ lora_name: NONE, strength_model: 1, strength_clip: 1, enabled: true }))));
+    toolbar.append(count, button("Add LoRA", () => editRows(() => {
+      const values = merge ? { ratio: 0 } : { strength_model: 1, strength_clip: 1 };
+      state.entries.push({ lora_name: NONE, ...values, enabled: true });
+    })));
+    if (merge) {
+      const status = document.createElement("span");
+      toolbar.append(status);
+      state.sync.push(() => {
+        const active = state.entries.filter(e => e.enabled && e.lora_name !== NONE && e.ratio > 0);
+        const total = active.reduce((sum, e) => sum + e.ratio, 0);
+        const enough = new Set(active.map(e => e.lora_name)).size >= 2;
+        status.textContent = `Total ${Number(total.toFixed(8))} / 1.0${enough ? "" : " · Select 2+ LoRAs"}`;
+        status.style.color = enough && Math.abs(total - 1) < 1e-12 ? "inherit" : "#ff906f";
+      });
+    }
     panel.append(toolbar);
     state.entries.forEach((entry, entryIndex) => {
       const proxy = (key) => ({
@@ -221,7 +241,7 @@ function installUI(node) {
         options: lora.options,
       });
       const rowLora = proxy("lora_name");
-      const rowStrengths = [proxy("strength_model"), proxy("strength_clip")];
+      const rowStrengths = merge ? [proxy("ratio")] : [proxy("strength_model"), proxy("strength_clip")];
       const enabled = proxy("enabled");
       const toggle = button("", () => commit(enabled, !enabled.value));
       toggle.setAttribute("role", "switch");
@@ -249,11 +269,14 @@ function installUI(node) {
         return move;
       };
       const remove = button("Remove", () => editRows(() => state.entries.splice(entryIndex, 1)));
+      remove.disabled = merge && state.entries.length <= 2;
+      if (remove.disabled) remove.style.opacity = "0.4";
       remove.setAttribute("aria-label", `Remove LoRA ${entryIndex + 1}`);
       header.append(toggle, picker, moveButton(-1, "up", "↑"), moveButton(1, "down", "↓"), remove);
       panel.append(header);
       const strengthGroup = document.createElement("div");
       strengthGroup.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:12px;";
+      if (merge) strengthGroup.style.gridTemplateColumns = "1fr";
       panel.append(strengthGroup);
       state.sync.push(() => {
         toggle.textContent = enabled.value ? "ON" : "OFF";
@@ -266,24 +289,27 @@ function installUI(node) {
         const row = document.createElement("div");
         row.style.cssText = "display:flex;align-items:center;gap:4px;min-width:0;";
         const label = document.createElement("label");
-        const controlLabel = index === 0 ? "MODEL strength" : "TE / CLIP strength";
-        label.textContent = index === 0 ? "MODEL" : "TE / CLIP";
+        const controlLabel = merge ? "Ratio" : (index === 0 ? "MODEL strength" : "TE / CLIP strength");
+        label.textContent = merge ? "Ratio" : (index === 0 ? "MODEL" : "TE / CLIP");
         label.title = controlLabel;
         label.style.cssText = "flex:1;white-space:nowrap;font-size:11px;";
         const input = document.createElement("input");
         input.type = "number";
-        input.min = "-20";
-        input.max = "20";
+        input.min = merge ? "0" : "-20";
+        input.max = merge ? "1" : "20";
         input.step = "0.01";
         input.setAttribute("aria-label", controlLabel);
         input.style.cssText = "width:65px;box-sizing:border-box;padding:4px;";
-        const sync = () => { if (document.activeElement !== input) input.value = Number(widget.value).toFixed(2); };
+        const sync = () => {
+          if (document.activeElement !== input) input.value = merge ? String(widget.value) : Number(widget.value).toFixed(2);
+        };
         state.sync.push(sync);
         input.addEventListener("change", () => {
           if (!input.value.trim() || !Number.isFinite(input.valueAsNumber)) { input.value = Number(widget.value).toFixed(2); return; }
-          const value = Math.max(-20, Math.min(20, Math.round(input.valueAsNumber * 100) / 100));
+          const value = merge ? Math.max(0, Math.min(1, input.valueAsNumber))
+            : Math.max(-20, Math.min(20, Math.round(input.valueAsNumber * 100) / 100));
           commit(widget, value);
-          input.value = value.toFixed(2);
+          input.value = merge ? String(value) : value.toFixed(2);
         });
         const minus = button("−");
         const plus = button("+");
@@ -291,7 +317,10 @@ function installUI(node) {
           element.setAttribute("aria-label", `${direction < 0 ? "Decrease" : "Increase"} ${controlLabel}`);
           element.style.padding = "4px 7px";
           element.style.touchAction = "none";
-          state.cleanups.push(bindHold(element, () => setValue(widget, nextStrength(widget.value, direction)), begin, end));
+          state.cleanups.push(bindHold(element, () => {
+            const value = nextStrength(widget.value, direction);
+            setValue(widget, merge ? Math.max(0, Math.min(1, value)) : value);
+          }, begin, end));
         }
         row.append(label, minus, input, plus);
         strengthGroup.append(row);
@@ -322,11 +351,12 @@ function installUI(node) {
 app.registerExtension({
   name: "HYBS.LoadLoRAStack",
   beforeRegisterNodeDef(nodeType, nodeData) {
-    if (nodeData.name !== NODE_ID) return;
+    const merge = nodeData.name === MERGE_ID;
+    if (!merge && nodeData.name !== NODE_ID) return;
     const refreshCombo = nodeType.prototype.refreshComboInNode;
     nodeType.prototype.refreshComboInNode = function (definitions) {
       const result = refreshCombo?.apply(this, arguments);
-      const input = definitions?.[NODE_ID]?.input;
+      const input = definitions?.[nodeData.name]?.input;
       const spec = input?.required?.lora_name ?? input?.optional?.lora_name;
       const values = spec?.[0] === "COMBO" ? spec[1]?.options : spec?.[0];
       const widget = findWidget(this, "lora_name");
@@ -340,13 +370,13 @@ app.registerExtension({
     const created = nodeType.prototype.onNodeCreated;
     nodeType.prototype.onNodeCreated = function (...args) {
       const result = created?.apply(this, args);
-      installUI(this);
+      installUI(this, merge);
       return result;
     };
     const configured = nodeType.prototype.onConfigure;
     nodeType.prototype.onConfigure = function (...args) {
       const result = configured?.apply(this, args);
-      installUI(this);
+      installUI(this, merge);
       this._hybsLoRAUI?.restore();
       return result;
     };
