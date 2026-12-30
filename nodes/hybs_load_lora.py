@@ -5,6 +5,7 @@ from __future__ import annotations
 import folder_paths
 import json
 import math
+from decimal import Decimal
 
 from ..hybs_comfy_api import io, resolve_type
 from ..hybs_lora_common import apply_lora, lora_token
@@ -199,3 +200,126 @@ class HYBS_LoadLoRAStack(io.ComfyNode):
                 raise RuntimeError(f"Failed to apply LoRA: {name}")
             tokens.append(lora_token(name, sm, sc))
         return io.NodeOutput(model, clip, " ".join(tokens))
+
+
+def _merge_entries(selection):
+    rows = json.loads(selection, parse_float=Decimal) if isinstance(selection, str) else selection
+    if not isinstance(rows, list):
+        raise ValueError("Expected a LoRA row array.")
+    entries = []
+    for index, row in enumerate(rows, 1):
+        if not isinstance(row, dict) or not isinstance(row.get("enabled", True), bool):
+            raise ValueError(f"Invalid LoRA row {index}.")
+        name = row.get("lora_name")
+        if not row.get("enabled", True) or _is_none_lora(name):
+            continue
+        ratio = row.get("ratio")
+        if not isinstance(name, str) or type(ratio) not in (int, float, Decimal):
+            raise ValueError(f"Invalid LoRA or ratio in row {index}.")
+        ratio = Decimal(str(ratio))
+        if not ratio.is_finite() or not 0 <= ratio <= 1:
+            raise ValueError(f"LoRA {index}: ratio must be between 0 and 1.")
+        if ratio:
+            entries.append((name, ratio))
+    if len({name for name, _ in entries}) < 2:
+        raise ValueError("Select at least two different enabled LoRAs with positive ratios.")
+    total = sum(ratio for _, ratio in entries)
+    if total != 1:
+        raise ValueError(f"LoRA ratios must sum to 1.0 (current total: {total}).")
+    return entries
+
+
+def _svd_layer(parts):
+    import torch
+    from comfy.weight_adapter.lora import LoRAAdapter
+
+    # QR on both factors keeps the SVD small without forming a dense weight delta.
+    left = torch.cat([up for up, _ in parts], dim=1)
+    right = torch.cat([down for _, down in parts], dim=0)
+    ql, rl = torch.linalg.qr(left, mode="reduced")
+    qr, rr = torch.linalg.qr(right.T, mode="reduced")
+    u, s, vh = torch.linalg.svd(rl @ rr.T, full_matrices=False)
+    rank = min(max(down.shape[0] for _, down in parts), len(s))
+    up = (ql @ u[:, :rank]) * s[:rank]
+    down = vh[:rank] @ qr.T
+    return LoRAAdapter(set(), (up, down, None, None, None, None))
+
+
+class HYBS_LoadLoRASVDMerge(io.ComfyNode):
+    @classmethod
+    def define_schema(cls) -> io.Schema:
+        return io.Schema(
+            node_id="HYBS_LoadLoRASVDMerge", display_name="Load LoRA SVD Merge",
+            category="HYBS/LoRA", essentials_category="Loaders/LoRA",
+            description="Merge two or more LoRAs by SVD. Active ratios must total 1.0.",
+            inputs=[
+                _Model.Input("model", optional=True, tooltip="Target diffusion model."),
+                _CLIP.Input("clip", optional=True, tooltip="Target text encoder."),
+                io.Combo.Input("lora_name", options=_lora_options(), default=NONE_OPTION,
+                               tooltip="Folder browser choices for the merge rows."),
+                io.String.Input("selection", socketless=True, default='[{"ratio":0.5},{"ratio":0.5}]',
+                                tooltip="JSON rows with lora_name, ratio and enabled."),
+            ],
+            outputs=[_Model.Output(display_name="model"), _CLIP.Output(display_name="clip (TE)")],
+        )
+
+    @classmethod
+    def validate_inputs(cls, selection="[]", **kwargs):
+        try:
+            entries = _merge_entries(selection)
+        except (TypeError, ValueError) as exc:
+            return str(exc)
+        available = set(folder_paths.get_filename_list("loras"))
+        for name, _ in entries:
+            if name not in available:
+                return f"Unknown LoRA: {name}"
+        return True
+
+    @classmethod
+    def execute(cls, selection="[]", model=None, clip=None, **kwargs):
+        entries = _merge_entries(selection)
+        if model is None and clip is None:
+            raise ValueError("Connect MODEL, CLIP, or both.")
+        import comfy.lora
+        import comfy.lora_convert
+        import comfy.utils
+        from comfy.weight_adapter.lora import LoRAAdapter
+
+        keys = {}
+        if model is not None:
+            keys = comfy.lora.model_lora_keys_unet(model.model, keys)
+        if clip is not None:
+            keys = comfy.lora.model_lora_keys_clip(clip.cond_stage_model, keys)
+        layers = {}
+        for name, ratio in entries:
+            path = folder_paths.get_full_path_or_raise("loras", name)
+            data = comfy.utils.load_torch_file(path, safe_load=True)
+            patches = comfy.lora.load_lora(comfy.lora_convert.convert_lora(data), keys)
+            if not patches:
+                raise ValueError(f"No compatible layers in {name} for the connected inputs.")
+            for key, patch in patches.items():
+                if not isinstance(patch, LoRAAdapter) or any(v is not None for v in patch.weights[3:]):
+                    raise ValueError(f"Only standard LoRA factors are supported: {name}, {key}")
+                up, down, alpha = patch.weights[:3]
+                up = up.flatten(1).float().cpu()
+                down = down.flatten(1).float().cpu()
+                parts = layers.setdefault(key, [])
+                if up.shape[1] != down.shape[0] or (parts and (
+                    up.shape[0] != parts[0][0].shape[0] or down.shape[1] != parts[0][1].shape[1]
+                )):
+                    raise ValueError(f"Incompatible LoRA shapes: {name}, {key}")
+                scale = 1.0 if alpha is None else float(alpha) / down.shape[0]
+                parts.append((up * (float(ratio) * scale), down))
+        merged = {}
+        while layers:
+            key, parts = layers.popitem()
+            merged[key] = _svd_layer(parts)
+        outputs = []
+        for target in (model, clip):
+            if target is None:
+                outputs.append(None)
+            else:
+                result = target.clone()
+                result.add_patches(merged, 1.0)
+                outputs.append(result)
+        return io.NodeOutput(*outputs)

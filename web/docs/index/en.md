@@ -8,10 +8,12 @@ Documentation is available for every node.
 | --- | --- |
 | Resolution Selector | [Open](../HYBS_ResolutionSelector/en.md) |
 | Random Resolution Selector | [Open](../HYBS_RandomResolutionSelector/en.md) |
+| Seed (HYBS) | [Open](../HYBS_Seed/en.md) |
 | Seed List Generator | [Open](../HYBS_SeedListGenerator/en.md) |
 | Conditional LoRA Loader | [Open](../HYBS_ConditionalLoRALoader/en.md) |
 | Load LoRA | [Open](../HYBS_LoadLoRA/en.md) |
 | Load LoRA Stack | [Open](../HYBS_LoadLoRAStack/en.md) |
+| Load LoRA SVD Merge | [Open](../HYBS_LoadLoRASVDMerge/en.md) |
 | Diffusion Model List | [Open](../HYBS_DiffusionModelList/en.md) |
 | LoRA List | [Open](../HYBS_LoRAList/en.md) |
 | Double List | [Open](../HYBS_DoubleList/en.md) |

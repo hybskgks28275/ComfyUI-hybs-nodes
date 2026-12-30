@@ -252,14 +252,14 @@ function openDragOrderEditor(node, labels) {
     .hybs-title{font-size:14px;font-weight:700;}
     .hybs-x{margin-left:auto;background:transparent;border:none;color:#e8e8e8;font-size:18px;cursor:pointer;line-height:1;padding:0 6px;opacity:0.85;}
     .hybs-x:hover{opacity:1;}
-    .hybs-body{padding:14px;display:flex;flex-direction:column;gap:10px;overflow:hidden;}
+    .hybs-body{padding:14px;display:flex;flex-direction:column;gap:10px;overflow:auto;}
     .hybs-hint{opacity:0.9;}
-    .hybs-list{overflow:auto;border:1px solid rgba(255,255,255,0.10);border-radius:8px;background:#181818;padding:8px;min-height:140px;max-height:46vh;}
+    .hybs-list{overflow:auto;border:1px solid rgba(255,255,255,0.10);border-radius:8px;background:#181818;padding:8px;min-height:0;max-height:46vh;}
     .hybs-item{display:flex;align-items:center;gap:10px;padding:8px 10px;margin:6px 0;border-radius:8px;border:1px solid rgba(255,255,255,0.08);background:#202020;cursor:grab;user-select:none;}
     .hybs-item.dragging{opacity:0.55;}
     .hybs-handle{width:14px;opacity:0.75;font-family:monospace;}
     .hybs-drop-marker{height:0;border-top:2px solid rgba(255,255,255,0.55);margin:6px 0;}
-    .hybs-actions{display:flex;align-items:center;gap:10px;padding-top:6px;}
+    .hybs-actions{display:flex;flex-wrap:wrap;flex-shrink:0;align-items:center;gap:10px;padding-top:6px;}
     .hybs-spacer{flex:1;}
     .hybs-btn{border:1px solid rgba(255,255,255,0.14);background:#2a2a2a;color:#e8e8e8;border-radius:8px;padding:8px 12px;cursor:pointer;}
     .hybs-btn:hover{background:#313131;}
